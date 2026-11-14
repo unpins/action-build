@@ -210,7 +210,7 @@ jobs:
                 runnerMap = {
                   "x86_64-linux" = "ubuntu-latest";
                   "aarch64-linux" = "ubuntu-24.04-arm";
-                  "aarch64-darwin" = "macos-14";
+                  "aarch64-darwin" = "macos-15";
                 };
                 nativeOsArch = {
                   "x86_64-linux"   = { os = "linux";  arch = "x86_64";  };
@@ -860,7 +860,7 @@ jobs:
           # zstd (no tar wrapper) — `unpin install` parses this naming.
           # arch-first matches Rust target triples and the bootstrap naming
           # already used here. System zstd is pre-installed on every supported
-          # runner image (ubuntu-latest, ubuntu-24.04-arm, macos-14) and tar
+          # runner image (ubuntu-latest, ubuntu-24.04-arm, macos-15) and tar
           # --zstd below also needs it, so we skip the nix path.
           STEM_VER="${PKG}-${VERSION}-${ARCH}-${OS}"
           zstd -19 -q -o "out/${STEM_VER}${EXT}.zst" "${BIN_SRC}"
@@ -873,7 +873,7 @@ jobs:
           fi
           # SHA-256 sidecar per artifact. `openssl dgst -r` emits the sha256sum
           # format (`<hash>  <filename>`); openssl is pre-installed on every
-          # runner image (ubuntu-latest, ubuntu-24.04-arm, macos-14), unlike
+          # runner image (ubuntu-latest, ubuntu-24.04-arm, macos-15), unlike
           # GNU coreutils' `sha256sum` which is absent on macos.
           ( cd out && for f in *; do
               case "$f" in *.sha256) continue ;; esac
