@@ -65,6 +65,8 @@ jobs:
       # `{ "<os>-<arch>": { dispatcher, programs, announced } }`. Empty object
       # when the caller's nix-lib predates the field.
       applets_by_target: ${{ steps.resolve.outputs.applets_by_target }}
+      # The name the nix-lib dispatcher prints (bin/<binName>: Xvnc for xvnc).
+      bin_name: ${{ steps.resolve.outputs.bin_name }}
       has_windows: ${{ steps.matrix.outputs.has_windows }}
       hosts: ${{ steps.matrix.outputs.hosts }}
       # The README's opening paragraph, as the release body publishes it.
@@ -178,7 +180,9 @@ jobs:
           # Passed through whole; each sweep picks its own key. "{}" from an
           # older nix-lib leaves every sweep exactly as it was.
           BY_TARGET="$(jq -c '.applets_by_target // {}' <<<"${MANIFEST}")"
-          echo "Resolved: name=${NAME} bootstrap_naming=${BOOT} smoke=${SMOKE} smoke_pattern=${SMOKE_PAT} smoke_windows=${SMOKE_WIN} darwin_allow_private_frameworks=${DARWIN_PF}"
+          # Absent from an older nix-lib: the binary is then named after the package.
+          BINNAME="$(jq -r '.bin_name // empty' <<<"${MANIFEST}")"
+          echo "Resolved: name=${NAME} bootstrap_naming=${BOOT} smoke=${SMOKE} smoke_pattern=${SMOKE_PAT} smoke_windows=${SMOKE_WIN} darwin_allow_private_frameworks=${DARWIN_PF} bin_name=${BINNAME:-${NAME}}"
           echo "package_name=${NAME}" >> "${GITHUB_OUTPUT}"
           echo "bootstrap_naming=${BOOT}" >> "${GITHUB_OUTPUT}"
           echo "smoke=${SMOKE}" >> "${GITHUB_OUTPUT}"
@@ -190,6 +194,7 @@ jobs:
           echo "applets_no_man=${NOMAN}" >> "${GITHUB_OUTPUT}"
           echo "applets_man_page=${MANPAGE}" >> "${GITHUB_OUTPUT}"
           echo "applets_by_target=${BY_TARGET}" >> "${GITHUB_OUTPUT}"
+          echo "bin_name=${BINNAME:-${NAME}}" >> "${GITHUB_OUTPUT}"
       - id: matrix
         # Auto-discover the build matrix from the caller flake's `packages`.
         # For each host system we have a runner for, emit one matrix entry per
@@ -591,6 +596,7 @@ jobs:
           NO_MAN: ${{ needs.preflight.outputs.applets_no_man }}
           MAN_PAGE: ${{ needs.preflight.outputs.applets_man_page }}
           BY_TARGET: ${{ needs.preflight.outputs.applets_by_target }}
+          BIN_NAME: ${{ needs.preflight.outputs.bin_name }}
           TARGET: ${{ matrix.os }}-${{ matrix.arch }}
         run: |
           set -euo pipefail
@@ -627,8 +633,9 @@ jobs:
           # The dispatcher's own output, verbatim from nix-lib. Seeing it means
           # the name never reached a program. Compared as literal prefixes, not
           # patterns — a package name may carry regex metacharacters.
-          LIST_HEAD="${PKG} is one binary with several programs:"
-          NOSELECT="${PKG}: select a program with --unpin-program="
+          DISP="${BIN_NAME:-${PKG}}"
+          LIST_HEAD="${DISP} is one binary with several programs:"
+          NOSELECT="${DISP}: select a program with --unpin-program="
 
           fails=0
           fail() { echo "::error::$*"; fails=$((fails + 1)); }
@@ -693,7 +700,7 @@ jobs:
           PROBE="unpin-no-such-program"
           PROBE_OUT="$(run "${BIN}" "--unpin-program=${PROBE}" || true)"
           case "${PROBE_OUT}" in
-            "${PKG}: no program '${PROBE}'"*) HAS_DISPATCH=yes ;;
+            "${DISP}: no program '${PROBE}'"*) HAS_DISPATCH=yes ;;
             *) HAS_DISPATCH=no ;;
           esac
           echo "dispatcher probe: ${HAS_DISPATCH} (declared: ${DECL_DISPATCH:-unknown})"
@@ -746,7 +753,7 @@ jobs:
             # announces the whole table, its own name included, so ALIASES is
             # already the sweep set — `sort -u` only guards an older artifact
             # built before nix-lib stopped subtracting the primary.
-            NAMES="$(printf '%s\n%s' "${PKG}" "${ALIASES}" | sort -u)"
+            NAMES="$(printf '%s\n%s' "${DISP}" "${ALIASES}" | sort -u)"
           fi
 
           WORK="$(mktemp -d)"
@@ -761,7 +768,7 @@ jobs:
             #    path below.
             SEL="$(run "${BIN}" "--unpin-program=${a}" --help || true)"
             case "${SEL}" in
-              "${PKG}: no program '${a}'"*)
+              "${DISP}: no program '${a}'"*)
                 fail "${a}: announced but not in the dispatch table"; continue ;;
             esac
 
@@ -1119,6 +1126,7 @@ jobs:
           NO_MAN: ${{ needs.preflight.outputs.applets_no_man }}
           MAN_PAGE: ${{ needs.preflight.outputs.applets_man_page }}
           BY_TARGET: ${{ needs.preflight.outputs.applets_by_target }}
+          BIN_NAME: ${{ needs.preflight.outputs.bin_name }}
           TARGET: windows-x86_64
         run: |
           set -euo pipefail
@@ -1137,8 +1145,9 @@ jobs:
           # the run. Succeeds only if one did.
           signalled() { perl -e 'alarm shift; system @ARGV; exit(($? & 127) ? 0 : 1)' "${LIMIT}" "$@" </dev/null >/dev/null 2>&1; }
 
-          LIST_HEAD="${PKG} is one binary with several programs:"
-          NOSELECT="${PKG}: select a program with --unpin-program="
+          DISP="${BIN_NAME:-${PKG}}"
+          LIST_HEAD="${DISP} is one binary with several programs:"
+          NOSELECT="${DISP}: select a program with --unpin-program="
 
           fails=0
           fail() { echo "::error::$*"; fails=$((fails + 1)); }
@@ -1195,7 +1204,7 @@ jobs:
           PROBE="unpin-no-such-program"
           PROBE_OUT="$(tr -d '\r' <<<"$(run ./smoke.exe "--unpin-program=${PROBE}" || true)")"
           case "${PROBE_OUT}" in
-            "${PKG}: no program '${PROBE}'"*) HAS_DISPATCH=yes ;;
+            "${DISP}: no program '${PROBE}'"*) HAS_DISPATCH=yes ;;
             *) HAS_DISPATCH=no ;;
           esac
           echo "dispatcher probe: ${HAS_DISPATCH} (declared: ${DECL_DISPATCH:-unknown})"
@@ -1230,7 +1239,7 @@ jobs:
             exit 0
           else
             # See the host sweep: ALIASES already carries the primary.
-            NAMES="$(printf '%s\n%s' "${PKG}" "${ALIASES}" | sort -u)"
+            NAMES="$(printf '%s\n%s' "${DISP}" "${ALIASES}" | sort -u)"
           fi
 
           mkdir -p applets
@@ -1241,7 +1250,7 @@ jobs:
 
             SEL="$(run ./smoke.exe "--unpin-program=${a}" --help || true)"
             case "$(tr -d '\r' <<<"${SEL}")" in
-              "${PKG}: no program '${a}'"*)
+              "${DISP}: no program '${a}'"*)
                 fail "${a}: announced but not in the dispatch table"; continue ;;
             esac
 
