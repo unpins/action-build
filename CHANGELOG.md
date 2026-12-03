@@ -56,7 +56,7 @@
   page that exists on another target.
 
   Two new manifest fields carry the exceptions, both declared in the caller's
-  flake (nix-lib 9477c7a or newer): `applets_no_man`, names upstream documents
+  flake (nix-lib 53c01f9 or newer): `applets_no_man`, names upstream documents
   nowhere; and `applets_man_page`, the single page that documents every applet
   (busybox describes all 396 in `busybox.1`). Neither is a blanket waiver — a
   name in `applets_no_man` that *does* carry a page here fails too, and a
