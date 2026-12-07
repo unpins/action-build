@@ -295,6 +295,8 @@ jobs:
         with:
           name: unpins
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - uses: unpins/action-build/cache/setup@main
+        continue-on-error: true
       - name: Build engine toolchain
         env:
           SYS: ${{ matrix.sys }}
@@ -318,6 +320,36 @@ jobs:
           for d in ${TC}; do
             nix build "${d}^*" --no-link --print-build-logs
           done
+      # `unpin-llvm-core-static` is not in the closure of the toolchain built from
+      # it, so a job that substitutes the toolchain never holds it. Fetch or
+      # build it when cache.unpins.org answers 404 (not when it is down), and
+      # list both for pinning against its garbage collector.
+      - name: Complete the toolchain for cache.unpins.org
+        if: env.NIKS3_BIN != ''
+        continue-on-error: true
+        env:
+          SYS: ${{ matrix.sys }}
+        run: |
+          set -euo pipefail
+          DRV="$(nix path-info --derivation ".#packages.${SYS}.default")"
+          TC="$(nix-store -q --requisites "${DRV}" \
+            | grep -E '/nix/store/[a-z0-9]+-unpin-llvm-(core-)?static-.*\.drv$' \
+            | sort -u || true)"
+          for d in ${TC}; do
+            for o in $(nix-store -q --outputs "${d}"); do
+              H="$(basename "${o}" | cut -c1-32)"
+              CODE="$(curl -s -o /dev/null -w '%{http_code}' "https://cache.unpins.org/${H}.narinfo" || true)"
+              echo "${o}: ${CODE}"
+              if [ "${CODE}" = 404 ]; then
+                nix build "${d}^*" --no-link --print-build-logs
+              fi
+              echo "${o}" >> "${RUNNER_TEMP}/niks3-pins"
+            done
+          done
+      - uses: unpins/action-build/cache/push@main
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 30
 
   build:
     # `warm` is a pure cache-population optimization: depend on it so build
@@ -343,6 +375,8 @@ jobs:
         with:
           name: unpins
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - uses: unpins/action-build/cache/setup@main
+        continue-on-error: true
 
       - name: Resolve version
         id: ver
@@ -895,6 +929,12 @@ jobs:
           name: ${{ needs.preflight.outputs.package_name }}-${{ steps.ver.outputs.version }}-${{ matrix.os }}-${{ matrix.arch }}
           path: out/*
           if-no-files-found: error
+
+      # Also after a failure: the dependencies that did build are worth keeping.
+      - uses: unpins/action-build/cache/push@main
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 30
 
   # Cosmocc-built Windows .exe needs a real Windows runner to validate
   # (wine doesn't run cosmo binaries; mingw-cross PEs would work under

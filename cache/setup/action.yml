@@ -1,0 +1,42 @@
+name: cache.unpins.org setup
+description: Read from cache.unpins.org and fetch the niks3 client that pushes to it
+
+# A no-op unless the caller grants `id-token: write`: GitHub only sets
+# ACTIONS_ID_TOKEN_REQUEST_URL then, and the push has no other credential.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+          echo "No id-token permission: cache.unpins.org not used."
+          exit 0
+        fi
+
+        # Through NIX_CONFIG, read after every nix.conf, so it adds to what
+        # cachix-action wrote instead of competing with it.
+        {
+          echo 'NIX_CONFIG<<__NIX_CONFIG__'
+          if [ -n "${NIX_CONFIG:-}" ]; then printf '%s\n' "${NIX_CONFIG}"; fi
+          echo 'extra-substituters = https://cache.unpins.org'
+          echo 'extra-trusted-public-keys = cache.unpins.org-1:6pLllqoL5dNZp+vfMYik9Um5soJk71rGY7IO0wb50zc='
+          echo '__NIX_CONFIG__'
+        } >> "${GITHUB_ENV}"
+
+        VERSION=v1.19.0
+        case "$(uname -s)-$(uname -m)" in
+          Linux-x86_64)  ASSET=niks3_Linux_x86_64  SHA=5e13424d0f54d4bf26a69857539329bc8b3de14ab53ede967f527365fc64993b ;;
+          Linux-aarch64) ASSET=niks3_Linux_arm64   SHA=f06bd2bf4670c297cf22e0a44281f53b7b75325b64a5918a7159127c35d068c3 ;;
+          Darwin-arm64)  ASSET=niks3_Darwin_arm64  SHA=85e4e014819f2615aa5ddb8dd2b34277ad741a906cffee5713a9614d5ce68d22 ;;
+          *) echo "::warning::no niks3 client for $(uname -sm)"; exit 0 ;;
+        esac
+        DIR="${RUNNER_TEMP}/niks3"
+        mkdir -p "${DIR}"
+        curl -fsSL --retry 3 -o "${DIR}/niks3.tar.gz" \
+          "https://github.com/Mic92/niks3/releases/download/${VERSION}/${ASSET}.tar.gz"
+        echo "${SHA}  ${DIR}/niks3.tar.gz" | shasum -a 256 -c -
+        tar -xzf "${DIR}/niks3.tar.gz" -C "${DIR}"
+        BIN="$(find "${DIR}" -type f -name niks3 | head -n 1)"
+        test -x "${BIN}"
+        echo "NIKS3_BIN=${BIN}" >> "${GITHUB_ENV}"

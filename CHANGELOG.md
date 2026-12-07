@@ -17,6 +17,9 @@
 
 ### Added
 
+- Callers that grant `id-token: write` read from and push to
+  `cache.unpins.org`, alongside cachix.
+
 - A GUI-subsystem `.exe` can now be smoked. `smokeWindows = false` says the
   binary has no console and so no stdout to grep, and until now that meant CI
   built it, unpacked it, checked its PE header — and never ran it. gvim.exe

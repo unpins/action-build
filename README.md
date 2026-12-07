@@ -63,6 +63,13 @@ stable URL on `unpins.org` (`unpin-x86_64-linux`, `unpin-x86_64-windows.exe`,
 …) because users download it by hand before they have `unpin` to install
 anything.
 
+## Binary cache
+
+A caller that grants `id-token: write` (next to `contents: write`) also reads
+from and pushes to `https://cache.unpins.org`, with GitHub's OIDC token as the
+only credential. Without that permission the cache steps do nothing. A failed
+push never fails the job.
+
 ## Portability gate
 
 `build.yml` rejects an artifact that fails its OS-specific portability check:

@@ -1,0 +1,57 @@
+name: cache.unpins.org push
+description: Push what this job built, or took from another cache, to cache.unpins.org
+
+# Pins the store paths listed in $RUNNER_TEMP/niks3-pins, when the file exists.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        NIKS3_SERVER_URL: https://niks3.unpins.org
+      run: |
+        set -euo pipefail
+        if [ -z "${NIKS3_BIN:-}" ]; then
+          echo "cache.unpins.org not set up: nothing to push."
+          exit 0
+        fi
+
+        # GitHub's token lives a few minutes, so niks3 asks for a new one.
+        TOKEN="${RUNNER_TEMP}/niks3/token.sh"
+        cat > "${TOKEN}" <<'EOF'
+        #!/usr/bin/env bash
+        set -euo pipefail
+        curl -fsS --retry 3 -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+          "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://niks3.unpins.org" \
+          | jq -c '{token: .value, expires_at: (.value | split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson | .exp | todate)}'
+        EOF
+        chmod +x "${TOKEN}"
+
+        # Every derivation output cache.nixos.org does not already serve. A
+        # path read from our own cache is listed too: pushing it again uploads
+        # nothing and renews its age for the garbage collector. Flake inputs
+        # and .drv files have no deriver.
+        LIST="${RUNNER_TEMP}/niks3/paths"
+        { nix path-info --all --json --json-format 1 2>/dev/null || nix path-info --all --json; } \
+          | jq -r 'to_entries[]
+              | select(.value != null and .value.deriver != null)
+              | select(.key | endswith(".drv") | not)
+              | select((.value.signatures // []) | any(startswith("cache.nixos.org-1:")) | not)
+              | .key' > "${LIST}"
+        echo "$(wc -l < "${LIST}") paths to push"
+
+        RC=0
+        "${NIKS3_BIN}" push --stdin --auth-token-script "${TOKEN}" \
+          --retry-timeout 2m --max-concurrent-uploads 4 \
+          < "${LIST}" > "${RUNNER_TEMP}/niks3/result" || RC=$?
+        jq -r 'select(.status != "ok") | "\(.path): \(.message)"' "${RUNNER_TEMP}/niks3/result"
+        echo "$(jq -r 'select(.status == "ok") | .path' "${RUNNER_TEMP}/niks3/result" | wc -l) paths in the cache"
+
+        if [ -f "${RUNNER_TEMP}/niks3-pins" ]; then
+          while IFS= read -r p; do
+            "${NIKS3_BIN}" pins create --auth-token-script "${TOKEN}" "$(basename "${p}")" "${p}" < /dev/null || RC=$?
+          done < "${RUNNER_TEMP}/niks3-pins"
+        fi
+        if [ "${RC}" -ne 0 ]; then
+          echo "::warning::push to cache.unpins.org incomplete (exit ${RC})"
+        fi
+        exit "${RC}"
