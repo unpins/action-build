@@ -39,4 +39,6 @@ runs:
         tar -xzf "${DIR}/niks3.tar.gz" -C "${DIR}"
         BIN="$(find "${DIR}" -type f -name niks3 | head -n 1)"
         test -x "${BIN}"
+        # What is here before the build is the runner's own nix and cachix.
+        nix path-info --all | sort > "${DIR}/before"
         echo "NIKS3_BIN=${BIN}" >> "${GITHUB_ENV}"

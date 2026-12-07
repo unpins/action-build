@@ -26,7 +26,8 @@ runs:
         EOF
         chmod +x "${TOKEN}"
 
-        # Every derivation output cache.nixos.org does not already serve. A
+        # Every derivation output that arrived during the job and that
+        # cache.nixos.org does not already serve. A
         # path read from our own cache is listed too: pushing it again uploads
         # nothing and renews its age for the garbage collector. Flake inputs
         # and .drv files have no deriver.
@@ -36,7 +37,7 @@ runs:
               | select(.value != null and .value.deriver != null)
               | select(.key | endswith(".drv") | not)
               | select((.value.signatures // []) | any(startswith("cache.nixos.org-1:")) | not)
-              | .key' > "${LIST}"
+              | .key' | sort | comm -23 - "${RUNNER_TEMP}/niks3/before" > "${LIST}"
         echo "$(wc -l < "${LIST}") paths to push"
 
         RC=0
