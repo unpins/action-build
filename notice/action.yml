@@ -1,0 +1,36 @@
+name: release license file
+description: Merge the targets' license notices and the build recipe into one file for the release
+
+inputs:
+  package:
+    required: true
+  tag:
+    required: true
+  self_nar_hash:
+    description: narHash of the tree the binaries were built from (nix flake metadata)
+    required: true
+  nar_sizes:
+    description: JSON object, narHash -> NAR size, of the tree and every flake input
+    required: true
+  notices:
+    description: Directory holding one notice-<arch>-<os>.json per target
+    required: true
+  out:
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PKG: ${{ inputs.package }}
+        TAG: ${{ inputs.tag }}
+        SELF_NAR_HASH: ${{ inputs.self_nar_hash }}
+        NAR_SIZES: ${{ inputs.nar_sizes }}
+        NOTICES: ${{ inputs.notices }}
+        OUT: ${{ inputs.out }}
+        NOTICE_PY: ${{ github.action_path }}/notice.py
+      # The builds check out the caller's commit, not the tag (which adds the
+      # changelog stamp on top), so that is the tree the recipe names.
+      run: |
+        python3 -I "${NOTICE_PY}" "${PKG}" "${TAG}" \
+          "https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}" "${SELF_NAR_HASH}" "${NAR_SIZES}" "${NOTICES}" "${OUT}"

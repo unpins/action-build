@@ -76,11 +76,22 @@ jobs:
       hosts: ${{ steps.matrix.outputs.hosts }}
       # The README's opening paragraph, as the release body publishes it.
       readme_opening: ${{ steps.readme.outputs.opening }}
+      # The release's recipe: narHash of the tree the binaries are built from,
+      # and the NAR size of it and of every flake input, by narHash.
+      self_nar_hash: ${{ steps.recipe.outputs.self_nar_hash }}
+      nar_sizes: ${{ steps.recipe.outputs.nar_sizes }}
     steps:
       - uses: actions/checkout@v6
       - uses: cachix/install-nix-action@v31
         with:
           nix_path: nixpkgs=channel:nixos-unstable
+      - id: recipe
+        run: |
+          set -euo pipefail
+          echo "self_nar_hash=$(nix flake metadata --json | jq -r .locked.narHash)" >> "${GITHUB_OUTPUT}"
+          mapfile -t PATHS < <(nix flake archive --json | jq -r '.. | objects | .path? // empty' | sort -u)
+          echo "nar_sizes=$(nix path-info --json "${PATHS[@]}" \
+            | jq -c '[.. | objects | select(has("narHash") and has("narSize")) | {(.narHash): .narSize}] | add')" >> "${GITHUB_OUTPUT}"
       - id: manifest
         run: |
           set -euo pipefail
@@ -930,6 +941,25 @@ jobs:
 
           ls -lh out/
 
+      # The license texts and sources of this target, for the release's
+      # license file. Only a binary built with embedLicenses has them.
+      - name: License notice
+        id: notice
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        env:
+          ATTR: ${{ matrix.attr }}
+          OS: ${{ matrix.os }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          TARGET=".#${ATTR:-default}"
+          if [ "$(nix eval "${TARGET}" --apply 'p: (p.licenses or null) != null')" != true ]; then
+            echo "no embedded licenses: no notice"
+            exit 0
+          fi
+          nix build "${TARGET}.licenses.notice" -o notice-result
+          cp notice-result/notice.json "out/notice-${ARCH}-${OS}.json"
+
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         with:
@@ -1354,6 +1384,29 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # The targets' notices become one license file for the release.
+      - id: license
+        env:
+          PKG: ${{ needs.preflight.outputs.package_name }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          mkdir notices
+          find dist -maxdepth 1 -name 'notice-*.json' -exec mv -t notices {} +
+          if [ -n "$(ls notices)" ]; then
+            echo "file=${PKG}-${TAG#v}-licenses.txt" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - if: steps.license.outputs.file != ''
+        uses: unpins/action-build/notice@main
+        with:
+          package: ${{ needs.preflight.outputs.package_name }}
+          tag: ${{ inputs.release_tag }}
+          self_nar_hash: ${{ needs.preflight.outputs.self_nar_hash }}
+          nar_sizes: ${{ needs.preflight.outputs.nar_sizes }}
+          notices: notices
+          out: dist/${{ steps.license.outputs.file }}
+
       - run: ls -lh dist/
 
       # Compose the release body from CHANGELOG.md (the user-facing,
@@ -1370,6 +1423,7 @@ jobs:
           # Through env, never `${{ }}` in the script: the README is arbitrary
           # text and interpolating it would be a command injection.
           README_OPENING: ${{ needs.preflight.outputs.readme_opening }}
+          LICENSE_FILE: ${{ steps.license.outputs.file }}
         run: |
           set -euo pipefail
           # Display version: strip leading "v" and a trailing "-<pkgrel>".
@@ -1429,6 +1483,11 @@ jobs:
             echo '```'
             echo
             echo "Standalone binaries for manual download are attached below."
+            if [ -n "${LICENSE_FILE}" ]; then
+              echo
+              echo "License texts, the source of every component and the build recipe:"
+              echo "\`${LICENSE_FILE}\` below, \`unpin license ${PKG}\` and \`unpin source ${PKG}@${TAG}\`."
+            fi
             if [ -n "${NIXPKGS_LINE}" ]; then echo; echo "${NIXPKGS_LINE}"; fi
           } > body.md
 
