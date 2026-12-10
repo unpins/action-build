@@ -2,12 +2,18 @@ name: cache.unpins.org push
 description: Push what this job built, or took from another cache, to cache.unpins.org
 
 # Pins the store paths listed in $RUNNER_TEMP/niks3-pins, when the file exists.
+inputs:
+  sources:
+    description: Push the source of what is pushed first; a source that cannot be pushed stops the push
+    default: "false"
 runs:
   using: composite
   steps:
     - shell: bash
       env:
         NIKS3_SERVER_URL: https://niks3.unpins.org
+        SOURCES: ${{ inputs.sources }}
+        SOURCES_PY: ${{ github.action_path }}/sources.py
       run: |
         set -euo pipefail
         if [ -z "${NIKS3_BIN:-}" ]; then
@@ -32,13 +38,60 @@ runs:
         # nothing and renews its age for the garbage collector. Flake inputs
         # and .drv files have no deriver.
         LIST="${RUNNER_TEMP}/niks3/paths"
-        { nix path-info --all --json --json-format 1 2>/dev/null || nix path-info --all --json; } \
-          | jq -r 'to_entries[]
+        INFO="${RUNNER_TEMP}/niks3/pathinfo.json"
+        nix path-info --all --json --json-format 1 > "${INFO}" 2>/dev/null || nix path-info --all --json > "${INFO}"
+        jq -r 'to_entries[]
               | select(.value != null and .value.deriver != null)
               | select(.key | endswith(".drv") | not)
               | select((.value.signatures // []) | any(startswith("cache.nixos.org-1:")) | not)
-              | .key' | sort | comm -23 - "${RUNNER_TEMP}/niks3/before" > "${LIST}"
+              | .key' "${INFO}" | sort | comm -23 - "${RUNNER_TEMP}/niks3/before" > "${LIST}"
         echo "$(wc -l < "${LIST}") paths to push"
+
+        if [ "${SOURCES}" = true ] && [ -s "${LIST}" ]; then
+          SRC="${RUNNER_TEMP}/niks3/sources"
+          jq -r 'keys[] | select(endswith(".drv"))' "${INFO}" > "${SRC}.drvs"
+          python3 -I "${SOURCES_PY}" "${INFO}" "${LIST}" "${SRC}.drvs" \
+            'macOS-SDK|/[a-z0-9]{32}-(rust-std|rustc|cargo|clippy|rustfmt|rust-docs)-[0-9.]+-[a-z0-9_]+-|cosmocc-[0-9.]+\.zip' \
+            "${SRC}.tsv" "${SRC}.denied"
+          # TODO(§4 table): these are prebuilt; until each has a real source, say so.
+          while IFS=$'\t' read -r p _; do
+            echo "::warning::no source for prebuilt ${p}"
+          done < "${SRC}.denied"
+          # The flake inputs: the recipe the binaries were built from.
+          if [ -f flake.lock ]; then
+            nix flake archive --json | jq -r '.. | .path? // empty' \
+              | awk '{print $0 "\t"}' >> "${SRC}.tsv"
+          fi
+          sort -u -o "${SRC}.tsv" "${SRC}.tsv"
+
+          # One request says which are there and renews their age.
+          jq -Rn '{keys: [inputs | split("\t")[0] | ltrimstr("/nix/store/")[:32] + ".narinfo"] | unique}' \
+            < "${SRC}.tsv" > "${SRC}.query"
+          curl -fsS --retry 3 -X POST -H "Content-Type: application/json" \
+            -H "Authorization: Bearer $("${TOKEN}" | jq -r .token)" \
+            --data @"${SRC}.query" "${NIKS3_SERVER_URL}/api/closures/exists" \
+            | jq -r '.exists[] | .[:32]' | sort > "${SRC}.there"
+          awk -F'\t' 'NR==FNR {there[$1]; next}
+                      !(substr($1, 12, 32) in there)' "${SRC}.there" "${SRC}.tsv" > "${SRC}.missing"
+          echo "$(wc -l < "${SRC}.tsv") sources, $(wc -l < "${SRC}.missing") not in the cache"
+
+          if [ -s "${SRC}.missing" ]; then
+            FODS="$(awk -F'\t' '$2 != "" {print $2}' "${SRC}.missing")"
+            if [ -n "${FODS}" ]; then
+              # shellcheck disable=SC2086
+              nix-store -r ${FODS} > /dev/null
+            fi
+            cut -f1 "${SRC}.missing" \
+              | "${NIKS3_BIN}" push --stdin --auth-token-script "${TOKEN}" \
+                  --retry-timeout 2m --max-concurrent-uploads 4 > "${SRC}.result"
+            BAD="$(cut -f1 "${SRC}.missing" | jq -Rrn --slurpfile r "${SRC}.result" \
+              '[inputs] - [$r[] | select(.status == "ok" and .skipped == null) | .path] | .[]')"
+            if [ -n "${BAD}" ]; then
+              printf '::error::source not pushed: %s\n' ${BAD}
+              exit 1
+            fi
+          fi
+        fi
 
         RC=0
         "${NIKS3_BIN}" push --stdin --auth-token-script "${TOKEN}" \

@@ -21,6 +21,11 @@ on:
       release_tag:
         type: string
         default: ""
+      # Push the source of every binary to cache.unpins.org first (§4 of the
+      # license plan); off until the canaries pass.
+      push_sources:
+        type: boolean
+        default: false
     secrets:
       CACHIX_AUTH_TOKEN:
         required: true
@@ -349,6 +354,8 @@ jobs:
       - uses: unpins/action-build/cache/push@main
         if: ${{ !cancelled() }}
         continue-on-error: true
+        with:
+          sources: ${{ inputs.push_sources }}
         timeout-minutes: 30
 
   build:
@@ -934,6 +941,8 @@ jobs:
       - uses: unpins/action-build/cache/push@main
         if: ${{ !cancelled() }}
         continue-on-error: true
+        with:
+          sources: ${{ inputs.push_sources }}
         timeout-minutes: 30
 
   # Cosmocc-built Windows .exe needs a real Windows runner to validate
