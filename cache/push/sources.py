@@ -14,6 +14,9 @@ Usage: sources.py PATHINFO_JSON PUSH_LIST DRV_LIST DENY_REGEX OUT DENIED
 import json, os, re, subprocess, sys, urllib.error, urllib.request
 import concurrent.futures as cf
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from drvfile import parse_all  # noqa: E402
+
 pathinfo, push_list, drv_list, deny, out_file, denied_file = sys.argv[1:7]
 STORE = "/nix/store/"
 
@@ -34,35 +37,7 @@ for i in range(0, len(push), 500):
     closure.update(subprocess.run(["nix-store", "-qR", *push[i:i + 500]], check=True,
                                   capture_output=True, text=True).stdout.split())
 
-STR = r'"([^"]*)"'
-
-
-def parse(drv):
-    s = open(drv).read()
-    i = s.index("],[")  # end of the outputs list
-    outs = re.findall(r'\(' + STR + ',' + STR + ',' + STR + ',' + STR + r'\)', s[7:i + 1])
-    rest = s[i + 2:]
-    depth = 0
-    for j, c in enumerate(rest):
-        if c == "[":
-            depth += 1
-        elif c == "]":
-            depth -= 1
-            if depth == 0:
-                break
-    in_drvs = re.findall(r'\("(/nix/store/[^"]+\.drv)"', rest[:j + 1])
-    k = rest.index("]", j + 2)
-    in_srcs = re.findall(STR, rest[j + 2:k + 1])
-    return {"outs": [o[1] for o in outs if o[1]], "fod": len(outs) == 1 and outs[0][3] != "",
-            "in_drvs": in_drvs, "in_srcs": in_srcs}
-
-
-info = {}
-for d in open(drv_list).read().split():
-    try:
-        info[d] = parse(d)
-    except (OSError, ValueError):
-        pass
+info = parse_all(open(drv_list).read().split())
 maker = {o: d for d, x in info.items() for o in x["outs"]}
 
 # What we serve and cache.nixos.org does not sign needs a .drv of this job.

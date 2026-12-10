@@ -13,7 +13,7 @@ runs:
       env:
         NIKS3_SERVER_URL: https://niks3.unpins.org
         SOURCES: ${{ inputs.sources }}
-        SOURCES_PY: ${{ github.action_path }}/sources.py
+        ACTION_PATH: ${{ github.action_path }}
       run: |
         set -euo pipefail
         if [ -z "${NIKS3_BIN:-}" ]; then
@@ -45,13 +45,15 @@ runs:
               | select(.key | endswith(".drv") | not)
               | select((.value.signatures // []) | any(startswith("cache.nixos.org-1:")) | not)
               | .key' "${INFO}" | sort | comm -23 - "${RUNNER_TEMP}/niks3/before" > "${LIST}"
+        DRVS="${RUNNER_TEMP}/niks3/drvs"
+        jq -r 'keys[] | select(endswith(".drv"))' "${INFO}" > "${DRVS}"
+        DENY='macOS-SDK|/[a-z0-9]{32}-(rust-std|rustc|cargo|clippy|rustfmt|rust-docs)-[0-9.]+-[a-z0-9_]+-|cosmocc-[0-9.]+\.zip'
+        python3 -I "${ACTION_PATH}/prebuilt.py" "${LIST}" "${DRVS}" "${DENY}"
         echo "$(wc -l < "${LIST}") paths to push"
 
         if [ "${SOURCES}" = true ] && [ -s "${LIST}" ]; then
           SRC="${RUNNER_TEMP}/niks3/sources"
-          jq -r 'keys[] | select(endswith(".drv"))' "${INFO}" > "${SRC}.drvs"
-          python3 -I "${SOURCES_PY}" "${INFO}" "${LIST}" "${SRC}.drvs" \
-            'macOS-SDK|/[a-z0-9]{32}-(rust-std|rustc|cargo|clippy|rustfmt|rust-docs)-[0-9.]+-[a-z0-9_]+-|cosmocc-[0-9.]+\.zip' \
+          python3 -I "${ACTION_PATH}/sources.py" "${INFO}" "${LIST}" "${DRVS}" "${DENY}" \
             "${SRC}.tsv" "${SRC}.denied"
           # TODO(§4 table): these are prebuilt; until each has a real source, say so.
           while IFS=$'\t' read -r p _; do
