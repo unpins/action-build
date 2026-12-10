@@ -48,12 +48,12 @@ runs:
         DRVS="${RUNNER_TEMP}/niks3/drvs"
         jq -r 'keys[] | select(endswith(".drv"))' "${INFO}" > "${DRVS}"
         DENY='macOS-SDK|/[a-z0-9]{32}-(rust-std|rustc|cargo|clippy|rustfmt|rust-docs)-[0-9.]+-[a-z0-9_]+-|cosmocc-[0-9.]+\.zip'
-        python3 -IB "${ACTION_PATH}/prebuilt.py" "${LIST}" "${DRVS}" "${DENY}"
+        python3 -I "${ACTION_PATH}/prebuilt.py" "${LIST}" "${DRVS}" "${DENY}"
         echo "$(wc -l < "${LIST}") paths to push"
 
         if [ "${SOURCES}" = true ] && [ -s "${LIST}" ]; then
           SRC="${RUNNER_TEMP}/niks3/sources"
-          python3 -IB "${ACTION_PATH}/sources.py" "${INFO}" "${LIST}" "${DRVS}" "${DENY}" \
+          python3 -I "${ACTION_PATH}/sources.py" "${INFO}" "${LIST}" "${DRVS}" "${DENY}" \
             "${SRC}.tsv" "${SRC}.denied"
           # TODO(§4 table): these are prebuilt; until each has a real source, say so.
           while IFS=$'\t' read -r p _; do
