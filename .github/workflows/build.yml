@@ -942,7 +942,8 @@ jobs:
           ls -lh out/
 
       # The license texts and sources of this target, for the release's
-      # license file. Only a binary built with embedLicenses has them.
+      # license file, and the link check. Only a binary built with
+      # embedLicenses has them.
       - name: License notice
         id: notice
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
@@ -959,6 +960,14 @@ jobs:
           fi
           nix build "${TARGET}.licenses.notice" -o notice-result
           cp notice-result/notice.json "out/notice-${ARCH}-${OS}.json"
+          # The link records against the component list: a warning per store
+          # path a program took code from that no component lists.
+          nix build "${TARGET}.licenses.linkCheck" -o linkcheck-result
+          cp linkcheck-result/link-check.json "out/link-check-${ARCH}-${OS}.json"
+          jq -r 'if .programs == [] then "::warning title=Link check::no link records"
+                 else .unlisted | to_entries[] |
+                   "::warning title=Link check::\(.key) is linked into \(.value | join(", ")) but no component lists it"
+                 end' linkcheck-result/link-check.json
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
@@ -1393,6 +1402,7 @@ jobs:
           set -euo pipefail
           mkdir notices
           find dist -maxdepth 1 -name 'notice-*.json' -exec mv -t notices {} +
+          find dist -maxdepth 1 -name 'link-check-*.json' -delete
           if [ -n "$(ls notices)" ]; then
             echo "file=${PKG}-${TAG#v}-licenses.txt" >> "${GITHUB_OUTPUT}"
           fi
