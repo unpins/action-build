@@ -8,6 +8,10 @@
   licenses, has no link record, or took code from a store path no component
   lists. Its binary is then neither uploaded nor pushed to the cache.
 
+- A release pushes the source of its binaries to `cache.unpins.org` and pins it
+  there. It is published only when every source URL of its license file answers
+  and is pinned, and no tag is created while the cache server is down.
+
 - CI no longer reads from or pushes to cachix: builds come from
   `cache.unpins.org` and cache.nixos.org, and only `cache.unpins.org` gets
   what a job built. The `CACHIX_AUTH_TOKEN` secret is unused and optional.

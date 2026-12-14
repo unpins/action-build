@@ -1,0 +1,33 @@
+name: cache.unpins.org source pins
+description: Check the source URLs of a release's license file and pin what they serve
+
+# Needs cache/setup before it, and the source lists cache/push left in each
+# build job, downloaded as <sources>/sources-<os>-<arch>/sources.tsv.
+inputs:
+  package:
+    required: true
+  tag:
+    required: true
+  license_file:
+    required: true
+  sources:
+    description: Directory of the targets' source lists
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        NIKS3_SERVER_URL: https://niks3.unpins.org
+        PKG: ${{ inputs.package }}
+        TAG: ${{ inputs.tag }}
+        LICENSE_FILE: ${{ inputs.license_file }}
+        SOURCES: ${{ inputs.sources }}
+        PIN_PY: ${{ github.action_path }}/pin.py
+      run: |
+        set -euo pipefail
+        if [ -z "${NIKS3_BIN:-}" ]; then
+          echo "::error title=Release sources::cache.unpins.org not set up: the release's source cannot be pinned"
+          exit 1
+        fi
+        python3 -I "${PIN_PY}" "${PKG}" "${TAG}" "${LICENSE_FILE}" "${SOURCES}"

@@ -8,10 +8,10 @@ calls into these so the build/release pipeline lives in one place.
 
 ### `build.yml`
 
-Builds the package on every push or tag, verifies the artifact is portable
+Builds the package on every push, verifies the artifact is portable
 (statically linked on Linux, no `/nix/store` references on macOS, no companion
-DLLs on Windows), and uploads it as a GitHub Actions artifact. Optionally
-creates a GitHub Release on tag pushes.
+DLLs on Windows), and uploads it as a GitHub Actions artifact. `release.yml`
+also has it create a GitHub Release.
 
 ```yaml
 jobs:
@@ -19,7 +19,6 @@ jobs:
     uses: unpins/action-build/.github/workflows/build.yml@main
     with:
       package_name: 'jq'
-      create_release: ${{ startsWith(github.ref, 'refs/tags/') }}
 ```
 
 ### `release.yml`
@@ -34,6 +33,7 @@ jobs:
   release:
     permissions:
       contents: write
+      id-token: write
     uses: unpins/action-build/.github/workflows/release.yml@main
     with:
       package_name: 'jq'
@@ -65,6 +65,11 @@ A caller that grants `id-token: write` (next to `contents: write`) also reads
 from and pushes to `https://cache.unpins.org`, with GitHub's OIDC token as the
 only credential. Without that permission the cache steps do nothing. A failed
 push never fails the job.
+
+A release needs the permission, and a run on `main`: the cache server takes no
+other branch or tag. Each build job pushes the source of its binary, and the
+`sources` job pins it as `src-<pkg>-<tag>-<os>-<arch>` after checking every URL
+of the license file. The release is published only if that job passes.
 
 ## Portability gate
 

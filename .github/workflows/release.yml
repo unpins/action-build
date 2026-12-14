@@ -84,6 +84,12 @@ jobs:
           echo "Computed tag: ${TAG}"
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
 
+          # The release pins its source there; a tag without it is an orphan.
+          if ! curl -fsS --retry 3 --max-time 30 -o /dev/null https://niks3.unpins.org/readyz; then
+            echo "::error::cache.unpins.org cannot take the release's source now: no tag created"
+            exit 1
+          fi
+
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 

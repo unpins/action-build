@@ -21,16 +21,7 @@ runs:
           exit 0
         fi
 
-        # GitHub's token lives a few minutes, so niks3 asks for a new one.
         TOKEN="${RUNNER_TEMP}/niks3/token.sh"
-        cat > "${TOKEN}" <<'EOF'
-        #!/usr/bin/env bash
-        set -euo pipefail
-        curl -fsS --retry 3 -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
-          "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://niks3.unpins.org" \
-          | jq -c '{token: .value, expires_at: (.value | split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson | .exp | todate)}'
-        EOF
-        chmod +x "${TOKEN}"
 
         # Every derivation output that arrived during the job and that
         # cache.nixos.org does not already serve. A
