@@ -10,7 +10,8 @@
 
 - A release pushes the source of its binaries to `cache.unpins.org` and pins it
   there. It is published only when every source URL of its license file answers
-  and is pinned, and no tag is created while the cache server is down.
+  and is pinned. No tag is created while the cache server is down, outside
+  `main`, or when the caller does not grant `id-token: write`.
 
 - CI no longer reads from or pushes to cachix: builds come from
   `cache.unpins.org` and cache.nixos.org, and only `cache.unpins.org` gets
@@ -31,8 +32,8 @@
 
 ### Added
 
-- Callers that grant `id-token: write` read from and push to
-  `cache.unpins.org`, alongside cachix.
+- Every build reads from `cache.unpins.org`, and callers that grant
+  `id-token: write` push to it.
 
 - A GUI-subsystem `.exe` can now be smoked. `smokeWindows = false` says the
   binary has no console and so no stdout to grep, and until now that meant CI

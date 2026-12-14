@@ -78,22 +78,11 @@ jobs:
       hosts: ${{ steps.matrix.outputs.hosts }}
       # The README's opening paragraph, as the release body publishes it.
       readme_opening: ${{ steps.readme.outputs.opening }}
-      # The release's recipe: narHash of the tree the binaries are built from,
-      # and the NAR size of it and of every flake input, by narHash.
-      self_nar_hash: ${{ steps.recipe.outputs.self_nar_hash }}
-      nar_sizes: ${{ steps.recipe.outputs.nar_sizes }}
     steps:
       - uses: actions/checkout@v6
       - uses: cachix/install-nix-action@v31
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - id: recipe
-        run: |
-          set -euo pipefail
-          echo "self_nar_hash=$(nix flake metadata --json | jq -r .locked.narHash)" >> "${GITHUB_OUTPUT}"
-          mapfile -t PATHS < <(nix flake archive --json | jq -r '.. | objects | .path? // empty' | sort -u)
-          echo "nar_sizes=$(nix path-info --json "${PATHS[@]}" \
-            | jq -c '[.. | objects | select(has("narHash") and has("narSize")) | {(.narHash): .narSize}] | add')" >> "${GITHUB_OUTPUT}"
       - id: manifest
         run: |
           set -euo pipefail
@@ -936,8 +925,9 @@ jobs:
           ls -lh out/
 
       # The license texts and sources of this target, for the release's
-      # license file, and the link check. A gate: what fails here is neither
-      # uploaded nor pushed to the cache.
+      # license file, and the link records against the component list: an error
+      # per store path a program took code from that no component lists. A gate:
+      # what fails here is neither uploaded nor pushed to the cache.
       - name: License gate
         id: notice
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
@@ -948,21 +938,21 @@ jobs:
         run: |
           set -euo pipefail
           TARGET=".#${ATTR:-default}"
-          if [ "$(nix eval "${TARGET}" --apply 'p: (p.licenses or null) != null')" != true ]; then
-            echo "::error title=License gate::the binary embeds no licenses"
+          META="${RUNNER_TEMP}/meta/${OS}-${ARCH}"
+          mkdir -p "${META}"
+          # Each output holds one file, of its own name.
+          if ! OUTS="$(nix build --no-link --print-out-paths "${TARGET}.licenses.notice" "${TARGET}.licenses.linkCheck")"; then
+            if [ "$(nix eval "${TARGET}" --apply 'p: (p.licenses or null) != null')" != true ]; then
+              echo "::error title=License gate::the binary embeds no licenses"
+            fi
             exit 1
           fi
-          nix build "${TARGET}.licenses.notice" -o notice-result
-          cp notice-result/notice.json "out/notice-${ARCH}-${OS}.json"
-          # The link records against the component list: an error per store
-          # path a program took code from that no component lists.
-          nix build "${TARGET}.licenses.linkCheck" -o linkcheck-result
-          cp linkcheck-result/link-check.json "out/link-check-${ARCH}-${OS}.json"
+          for o in ${OUTS}; do cp "${o}"/*.json "${META}/"; done
           jq -r 'if .programs == [] then "::error title=Link check::no link records"
                  else .unlisted | to_entries[] |
                    "::error title=Link check::\(.key) is linked into \(.value | join(", ")) but no component lists it"
-                 end' linkcheck-result/link-check.json
-          jq -e '.programs != [] and .unlisted == {}' linkcheck-result/link-check.json > /dev/null
+                 end' "${META}/link-check.json"
+          jq -e '.programs != [] and .unlisted == {}' "${META}/link-check.json" > /dev/null
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && steps.notice.outcome == 'success' }}
@@ -978,14 +968,28 @@ jobs:
         continue-on-error: true
         with:
           sources: ${{ inputs.push_sources || inputs.create_release }}
+          licenses: ${{ steps.notice.outcome == 'success' && format('.#{0}', matrix.attr || 'default') || '' }}
         timeout-minutes: 30
 
-      # What the `sources` job pins.
-      - uses: actions/upload-artifact@v7
+      # What the `sources` job merges and pins. The list is written once every
+      # source is in the cache, so a re-run of this job tries the push again.
+      - name: Source list
+        id: sources
         if: ${{ !cancelled() && inputs.create_release && steps.notice.outcome == 'success' }}
+        env:
+          OS: ${{ matrix.os }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          if ! cp "${RUNNER_TEMP}/niks3/sources.tsv" "${RUNNER_TEMP}/meta/${OS}-${ARCH}/"; then
+            echo "::error title=Release sources::the source of this binary is not in cache.unpins.org, see the push above"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.notice.outcome == 'success' && steps.sources.outcome != 'failure' }}
         with:
-          name: sources-${{ matrix.os }}-${{ matrix.arch }}
-          path: ${{ runner.temp }}/niks3/sources.tsv
+          name: meta-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/meta
           if-no-files-found: error
 
   # Cosmocc-built Windows .exe needs a real Windows runner to validate
@@ -1006,7 +1010,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
-          pattern: '*-windows-x86_64'
+          pattern: ${{ needs.preflight.outputs.package_name }}-*-windows-x86_64
       - name: Locate and decompress .exe
         shell: bash
         env:
@@ -1403,26 +1407,22 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          path: ${{ runner.temp }}/artifacts
+          pattern: meta-*
+          path: ${{ runner.temp }}/meta
+          merge-multiple: true
 
       - id: license
         env:
           PKG: ${{ needs.preflight.outputs.package_name }}
           TAG: ${{ inputs.release_tag }}
-        run: |
-          set -euo pipefail
-          mkdir "${RUNNER_TEMP}/notices"
-          find "${RUNNER_TEMP}/artifacts" -name 'notice-*.json' -exec cp -t "${RUNNER_TEMP}/notices" {} +
-          echo "file=${PKG}-${TAG#v}-licenses.txt" >> "${GITHUB_OUTPUT}"
+        run: echo "file=${PKG}-${TAG#v}-licenses.txt" >> "${GITHUB_OUTPUT}"
 
       # The targets' notices become one license file for the release.
       - uses: unpins/action-build/notice@main
         with:
           package: ${{ needs.preflight.outputs.package_name }}
           tag: ${{ inputs.release_tag }}
-          self_nar_hash: ${{ needs.preflight.outputs.self_nar_hash }}
-          nar_sizes: ${{ needs.preflight.outputs.nar_sizes }}
-          notices: ${{ runner.temp }}/notices
+          meta: ${{ runner.temp }}/meta
           out: ${{ runner.temp }}/${{ steps.license.outputs.file }}
 
       - uses: unpins/action-build/cache/pin@main
@@ -1430,7 +1430,7 @@ jobs:
           package: ${{ needs.preflight.outputs.package_name }}
           tag: ${{ inputs.release_tag }}
           license_file: ${{ runner.temp }}/${{ steps.license.outputs.file }}
-          sources: ${{ runner.temp }}/artifacts
+          meta: ${{ runner.temp }}/meta
 
       - uses: actions/upload-artifact@v7
         with:
@@ -1455,9 +1455,6 @@ jobs:
           pattern: ${{ needs.preflight.outputs.package_name }}-*
           path: dist
           merge-multiple: true
-
-      # Not release assets: the notices are merged in the license file.
-      - run: find dist -maxdepth 1 \( -name 'notice-*.json' -o -name 'link-check-*.json' \) -delete
 
       - run: ls -lh dist/
 
@@ -1535,11 +1532,9 @@ jobs:
             echo '```'
             echo
             echo "Standalone binaries for manual download are attached below."
-            if [ -n "${LICENSE_FILE}" ]; then
-              echo
-              echo "License texts, the source of every component and the build recipe:"
-              echo "\`${LICENSE_FILE}\` below, \`unpin license ${PKG}\` and \`unpin source ${PKG}@${TAG}\`."
-            fi
+            echo
+            echo "License texts, the source of every component and the build recipe:"
+            echo "\`${LICENSE_FILE}\` below, \`unpin license ${PKG}\` and \`unpin source ${PKG}@${TAG}\`."
             if [ -n "${NIXPKGS_LINE}" ]; then echo; echo "${NIXPKGS_LINE}"; fi
           } > body.md
 

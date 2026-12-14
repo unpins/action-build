@@ -1,46 +1,33 @@
 #!/usr/bin/env python3
 """The release's license file: texts, sources and build recipe of every target.
 
-Usage: notice.py PKG TAG SELF_URL SELF_NAR_HASH NAR_SIZES NOTICE_DIR OUT
-  NOTICE_DIR holds one notice-<arch>-<os>.json per target (nix-lib's
+Usage: notice.py PKG TAG SELF_URL SELF_NAR_HASH NAR_SIZES META_DIR OUT
+  META_DIR holds one <os>-<arch>/notice.json per target (nix-lib's
   `licenses.notice`); flake.lock is read from the current directory. SELF_URL
   and SELF_NAR_HASH are the tree the binaries were built from; NAR_SIZES is a
   JSON object, narHash -> NAR size, covering it and every flake input.
 """
 import base64, glob, json, os, sys
 
-pkg, tag, self_url, self_hash, nar_sizes, notice_dir, out = sys.argv[1:8]
+pkg, tag, self_url, self_hash, nar_sizes, meta_dir, out = sys.argv[1:8]
 CACHE = "https://cache.unpins.org/nar"
 KIND = {"sources": "source", "patches": "patch", "crates": "crates"}
 NIX32 = "0123456789abcdfghijklmnpqrsvwxyz"
 
 
 def nix32(b):
-    s = []
-    for n in range((len(b) * 8 - 1) // 5, -1, -1):
-        i, j = divmod(n * 5, 8)
-        c = b[i] >> j | (b[i + 1] << (8 - j) if i + 1 < len(b) else 0)
-        s.append(NIX32[c & 31])
-    return "".join(s)
+    n = int.from_bytes(b, "little")
+    return "".join(NIX32[n >> 5 * i & 31] for i in reversed(range((len(b) * 8 + 4) // 5)))
 
 
 def nar_url(hexdigest):
     return f"{CACHE}/{nix32(bytes.fromhex(hexdigest))}.nar.zst"
 
 
-def unnix32(s):
-    n = 0
-    for c in s:
-        n = n * 32 + NIX32.index(c)
-    return n.to_bytes(32, "little")
-
-
 def to_hex(h):
-    """sha256-<base64> or sha256:<nix32>, as nix prints a NAR hash."""
-    if h.startswith("sha256-"):
-        return base64.b64decode(h[7:]).hex()
-    assert h.startswith("sha256:") and len(h) == 59, h
-    return unnix32(h[7:]).hex()
+    """An SRI hash, as nix and flake.lock print it."""
+    assert h.startswith("sha256-"), h
+    return base64.b64decode(h[7:]).hex()
 
 
 def upstream(locked):
@@ -61,11 +48,12 @@ for name, node in sorted(nodes.items()):
     if "locked" in node:
         recipe.append((name, to_hex(node["locked"]["narHash"]), upstream(node["locked"])))
 
-targets, components, texts = [], {}, {}
-for path in sorted(glob.glob(f"{notice_dir}/notice-*.json")):
-    target = os.path.basename(path)[len("notice-"):-len(".json")]
+targets, components, texts, acknowledgements = [], {}, {}, {}
+# Shown as <arch>-<os>, the spelling `unpin source --target` takes.
+for path, target in sorted(((d, "-".join(reversed(os.path.basename(d[:-1]).split("-", 1))))
+                            for d in glob.glob(f"{meta_dir}/*/")), key=lambda x: x[1]):
     targets.append(target)
-    with open(path, encoding="utf-8") as f:
+    with open(f"{path}notice.json", encoding="utf-8") as f:
         n = json.load(f)
     texts.update(n["texts"])
     for c in n["components"]:
@@ -76,7 +64,10 @@ for path in sorted(glob.glob(f"{notice_dir}/notice-*.json")):
             have["sources"].setdefault(s["sha256"], s)
         for i, name in c["texts"]:
             have["texts"].setdefault(i, name)
-    notice = n["notice"]
+    # A paragraph that is the same everywhere, then one per sentence that a
+    # component of this target wants shown.
+    notice, *sentences = n["notice"].strip().split("\n\n")
+    acknowledgements.update({" ".join(s.lower().split()): s for s in sentences})
 
 number = {i: k for k, i in enumerate(sorted(texts, key=lambda i: min(
     (c["name"], n) for c in components.values() for t, n in c["texts"].items() if t == i)), 1)}
@@ -86,8 +77,9 @@ with open(out, "w", encoding="utf-8") as f:
     w(f"{pkg} {tag.removeprefix('v')}: licenses, source and build recipe")
     w(rule)
     w()
-    w(notice.rstrip())
-    w()
+    for paragraph in [notice, *sorted(acknowledgements.values())]:
+        w(paragraph)
+        w()
     w("Each binary of this release embeds the same information for its own target:")
     w(f"`unpin license {pkg}` shows it, `unpin source {pkg}@{tag}` downloads it.")
     w("A source is a Nix archive (NAR) compressed with zstd; `nix-store --restore` or")
@@ -95,7 +87,7 @@ with open(out, "w", encoding="utf-8") as f:
     w()
     w("Build recipe")
     w(rule)
-    w(f"Each binary is `nix build .#packages.<system>.<target>` run in the package's tree below,")
+    w("Each binary is `nix build .#packages.<system>.<target>` run in the package's tree below,")
     w("with the flake inputs below in place of flake.lock's (their NAR hashes are flake.lock's).")
     w("Lines: name, NAR size, NAR sha256, archive, upstream.")
     w()

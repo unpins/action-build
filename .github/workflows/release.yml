@@ -40,6 +40,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Unused here: a caller that does not grant what the release's source
+      # push needs fails now, before the tag.
+      id-token: write
     outputs:
       tag: ${{ steps.compute.outputs.tag }}
     steps:
@@ -56,6 +59,11 @@ jobs:
           IN_OWN: ${{ inputs.own_software }}
         run: |
           set -euo pipefail
+          # The cache server takes the release's source from no other ref.
+          if [ "${GITHUB_REF}" != refs/heads/main ]; then
+            echo "::error::a release runs on main, not on ${GITHUB_REF}: no tag created"
+            exit 1
+          fi
           UP="$(nix eval --raw .#default.version)"
           if [ -z "${UP}" ]; then
             echo "::error::could not resolve upstream version from .#default.version"

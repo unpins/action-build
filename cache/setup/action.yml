@@ -1,19 +1,14 @@
 name: cache.unpins.org setup
 description: Read from cache.unpins.org and fetch the niks3 client that pushes to it
 
-# A no-op unless the caller grants `id-token: write`: GitHub only sets
-# ACTIONS_ID_TOKEN_REQUEST_URL then, and the push has no other credential.
+# Anyone may read. Pushing needs `id-token: write` from the caller: GitHub only
+# sets ACTIONS_ID_TOKEN_REQUEST_URL then, and there is no other credential.
 runs:
   using: composite
   steps:
     - shell: bash
       run: |
         set -euo pipefail
-        if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
-          echo "No id-token permission: cache.unpins.org not used."
-          exit 0
-        fi
-
         # Through NIX_CONFIG, read after every nix.conf, so it adds to the
         # substituters there instead of replacing them.
         {
@@ -23,6 +18,11 @@ runs:
           echo 'extra-trusted-public-keys = cache.unpins.org-1:6pLllqoL5dNZp+vfMYik9Um5soJk71rGY7IO0wb50zc='
           echo '__NIX_CONFIG__'
         } >> "${GITHUB_ENV}"
+
+        if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+          echo "No id-token permission: nothing will be pushed to cache.unpins.org."
+          exit 0
+        fi
 
         VERSION=v1.19.0
         case "$(uname -s)-$(uname -m)" in
@@ -51,4 +51,7 @@ runs:
         chmod +x "${TOKEN}"
         # What is here before the build is the runner's own nix.
         nix path-info --all | sort > "${DIR}/before"
-        echo "NIKS3_BIN=${BIN}" >> "${GITHUB_ENV}"
+        {
+          echo "NIKS3_BIN=${BIN}"
+          echo "NIKS3_SERVER_URL=https://niks3.unpins.org"
+        } >> "${GITHUB_ENV}"

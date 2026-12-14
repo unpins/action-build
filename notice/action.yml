@@ -6,14 +6,8 @@ inputs:
     required: true
   tag:
     required: true
-  self_nar_hash:
-    description: narHash of the tree the binaries were built from (nix flake metadata)
-    required: true
-  nar_sizes:
-    description: JSON object, narHash -> NAR size, of the tree and every flake input
-    required: true
-  notices:
-    description: Directory holding one notice-<arch>-<os>.json per target
+  meta:
+    description: Directory holding one <os>-<arch>/notice.json per target
     required: true
   out:
     required: true
@@ -24,13 +18,18 @@ runs:
       env:
         PKG: ${{ inputs.package }}
         TAG: ${{ inputs.tag }}
-        SELF_NAR_HASH: ${{ inputs.self_nar_hash }}
-        NAR_SIZES: ${{ inputs.nar_sizes }}
-        NOTICES: ${{ inputs.notices }}
+        META: ${{ inputs.meta }}
         OUT: ${{ inputs.out }}
         NOTICE_PY: ${{ github.action_path }}/notice.py
       # The builds check out the caller's commit, not the tag (which adds the
       # changelog stamp on top), so that is the tree the recipe names.
       run: |
+        set -euo pipefail
+        SELF_NAR_HASH="$(nix flake metadata --json | jq -er .locked.narHash)"
+        # The NAR size of the tree and of every flake input, by narHash.
+        PATHS="$(nix flake archive --json | jq -er '.. | objects | .path? // empty' | sort -u)"
+        # shellcheck disable=SC2086
+        NAR_SIZES="$(nix path-info --json --json-format 1 ${PATHS} \
+          | jq -ec '[.. | objects | select(has("narHash") and has("narSize")) | {(.narHash): .narSize}] | add')"
         python3 -I "${NOTICE_PY}" "${PKG}" "${TAG}" \
-          "https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}" "${SELF_NAR_HASH}" "${NAR_SIZES}" "${NOTICES}" "${OUT}"
+          "https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}" "${SELF_NAR_HASH}" "${NAR_SIZES}" "${META}" "${OUT}"

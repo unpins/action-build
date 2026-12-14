@@ -61,10 +61,10 @@ anything.
 
 ## Binary cache
 
-A caller that grants `id-token: write` (next to `contents: write`) also reads
-from and pushes to `https://cache.unpins.org`, with GitHub's OIDC token as the
-only credential. Without that permission the cache steps do nothing. A failed
-push never fails the job.
+Every build reads from `https://cache.unpins.org`. A caller that grants
+`id-token: write` (next to `contents: write`) also pushes to it, with GitHub's
+OIDC token as the only credential. A failed push does not fail the job, except
+the push of a release's source.
 
 A release needs the permission, and a run on `main`: the cache server takes no
 other branch or tag. Each build job pushes the source of its binary, and the
