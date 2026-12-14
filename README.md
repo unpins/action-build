@@ -20,8 +20,6 @@ jobs:
     with:
       package_name: 'jq'
       create_release: ${{ startsWith(github.ref, 'refs/tags/') }}
-    secrets:
-      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
 ```
 
 ### `release.yml`
@@ -39,8 +37,6 @@ jobs:
     uses: unpins/action-build/.github/workflows/release.yml@main
     with:
       package_name: 'jq'
-    secrets:
-      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
 ```
 
 ## Inputs

@@ -29,8 +29,10 @@ on:
         type: boolean
         default: false
     secrets:
+      # Unused since CI left cachix; still declared so callers that pass it
+      # by name keep working.
       CACHIX_AUTH_TOKEN:
-        required: true
+        required: false
 
 jobs:
   tag:
@@ -120,5 +122,3 @@ jobs:
       bootstrap_naming: ${{ inputs.bootstrap_naming }}
       create_release: true
       release_tag: ${{ needs.tag.outputs.tag }}
-    secrets:
-      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}

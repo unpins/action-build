@@ -27,8 +27,10 @@ on:
         type: boolean
         default: false
     secrets:
+      # Unused since CI left cachix; still declared so callers that pass it
+      # by name keep working.
       CACHIX_AUTH_TOKEN:
-        required: true
+        required: false
 
 jobs:
   preflight:
@@ -290,7 +292,7 @@ jobs:
           echo "Distinct hosts: ${HOSTS}"
           echo "hosts=${HOSTS}" >> "${GITHUB_OUTPUT}"
 
-  # Build the unpin-llvm engine toolchain once per host and push it to cachix,
+  # Build the unpin-llvm engine toolchain once per host and push it to the cache,
   # so the fan-out `build` jobs substitute it instead of each rebuilding the
   # same ~1-2h LLVM compile (one toolchain serves a host's native build and
   # every cross it emits). A no-op for packages that don't use the engine.
@@ -307,10 +309,6 @@ jobs:
       - uses: cachix/install-nix-action@v31
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - uses: cachix/cachix-action@v17
-        with:
-          name: unpins
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
       - uses: unpins/action-build/cache/setup@main
         continue-on-error: true
       - name: Build engine toolchain
@@ -320,7 +318,7 @@ jobs:
           set -euo pipefail
           # The toolchain is in the native default's dependency closure; the
           # `unpin-llvm-static-*` naming is stable. Realize only those drvs
-          # (cachix-action's post step pushes them). Empty match → engine not
+          # (cache/push below pushes them). Empty match → engine not
           # in use → nothing to do.
           DRV="$(nix path-info --derivation ".#packages.${SYS}.default")"
           TC="$(nix-store -q --requisites "${DRV}" \
@@ -332,7 +330,7 @@ jobs:
           fi
           echo "Warming:"; printf '%s\n' "${TC}"
           # `nix build <drv>^*` realizes all outputs (nix-store -r has no
-          # --print-build-logs); cachix-action's post step pushes them.
+          # --print-build-logs); cache/push below pushes them.
           for d in ${TC}; do
             nix build "${d}^*" --no-link --print-build-logs
           done
@@ -371,7 +369,7 @@ jobs:
 
   build:
     # `warm` is a pure cache-population optimization: depend on it so build
-    # starts after the toolchain is in cachix, but `always()` keeps build
+    # starts after the toolchain is in the cache, but `always()` keeps build
     # running even if warm fails/skips (build then just rebuilds the
     # toolchain itself). Guard on preflight so build still needs the matrix.
     needs: [preflight, warm]
@@ -389,10 +387,6 @@ jobs:
         with:
           nix_path: nixpkgs=channel:nixos-unstable
 
-      - uses: cachix/cachix-action@v17
-        with:
-          name: unpins
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
       - uses: unpins/action-build/cache/setup@main
         continue-on-error: true
 
@@ -889,7 +883,7 @@ jobs:
         # Stage whenever a binary exists, even if a smoke step above failed —
         # the job still fails, but the artifact is there to inspect. Without
         # this, the one build worth debugging is the one you cannot obtain:
-        # staging runs after the smokes, cachix has no copy of a failed job's
+        # staging runs after the smokes, the cache has no copy of a failed job's
         # output, and a cross target's build host may be one we have no builder
         # for (perl darwin-x86_64, 2026-08-07). Gated on the build rather than
         # always() so a genuine build failure still skips it instead of dying

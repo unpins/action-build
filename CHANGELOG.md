@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- CI no longer reads from or pushes to cachix: builds come from
+  `cache.unpins.org` and cache.nixos.org, and only `cache.unpins.org` gets
+  what a job built. The `CACHIX_AUTH_TOKEN` secret is unused and optional.
+
 ### Fixed
 
 - Release notes now lead with the README's whole opening sentence. Only its

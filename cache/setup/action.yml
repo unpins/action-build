@@ -14,8 +14,8 @@ runs:
           exit 0
         fi
 
-        # Through NIX_CONFIG, read after every nix.conf, so it adds to what
-        # cachix-action wrote instead of competing with it.
+        # Through NIX_CONFIG, read after every nix.conf, so it adds to the
+        # substituters there instead of replacing them.
         {
           echo 'NIX_CONFIG<<__NIX_CONFIG__'
           if [ -n "${NIX_CONFIG:-}" ]; then printf '%s\n' "${NIX_CONFIG}"; fi
@@ -39,6 +39,6 @@ runs:
         tar -xzf "${DIR}/niks3.tar.gz" -C "${DIR}"
         BIN="$(find "${DIR}" -type f -name niks3 | head -n 1)"
         test -x "${BIN}"
-        # What is here before the build is the runner's own nix and cachix.
+        # What is here before the build is the runner's own nix.
         nix path-info --all | sort > "${DIR}/before"
         echo "NIKS3_BIN=${BIN}" >> "${GITHUB_ENV}"
