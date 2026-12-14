@@ -4,6 +4,10 @@
 
 ### Changed
 
+- The license checks are a gate: a build fails when its binary embeds no
+  licenses, has no link record, or took code from a store path no component
+  lists. Its binary is then neither uploaded nor pushed to the cache.
+
 - CI no longer reads from or pushes to cachix: builds come from
   `cache.unpins.org` and cache.nixos.org, and only `cache.unpins.org` gets
   what a job built. The `CACHIX_AUTH_TOKEN` secret is unused and optional.

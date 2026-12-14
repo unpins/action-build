@@ -936,9 +936,9 @@ jobs:
           ls -lh out/
 
       # The license texts and sources of this target, for the release's
-      # license file, and the link check. Only a binary built with
-      # embedLicenses has them.
-      - name: License notice
+      # license file, and the link check. A gate: what fails here is neither
+      # uploaded nor pushed to the cache.
+      - name: License gate
         id: notice
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         env:
@@ -949,30 +949,32 @@ jobs:
           set -euo pipefail
           TARGET=".#${ATTR:-default}"
           if [ "$(nix eval "${TARGET}" --apply 'p: (p.licenses or null) != null')" != true ]; then
-            echo "no embedded licenses: no notice"
-            exit 0
+            echo "::error title=License gate::the binary embeds no licenses"
+            exit 1
           fi
           nix build "${TARGET}.licenses.notice" -o notice-result
           cp notice-result/notice.json "out/notice-${ARCH}-${OS}.json"
-          # The link records against the component list: a warning per store
+          # The link records against the component list: an error per store
           # path a program took code from that no component lists.
           nix build "${TARGET}.licenses.linkCheck" -o linkcheck-result
           cp linkcheck-result/link-check.json "out/link-check-${ARCH}-${OS}.json"
-          jq -r 'if .programs == [] then "::warning title=Link check::no link records"
+          jq -r 'if .programs == [] then "::error title=Link check::no link records"
                  else .unlisted | to_entries[] |
-                   "::warning title=Link check::\(.key) is linked into \(.value | join(", ")) but no component lists it"
+                   "::error title=Link check::\(.key) is linked into \(.value | join(", ")) but no component lists it"
                  end' linkcheck-result/link-check.json
+          jq -e '.programs != [] and .unlisted == {}' linkcheck-result/link-check.json > /dev/null
 
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.notice.outcome == 'success' }}
         with:
           name: ${{ needs.preflight.outputs.package_name }}-${{ steps.ver.outputs.version }}-${{ matrix.os }}-${{ matrix.arch }}
           path: out/*
           if-no-files-found: error
 
-      # Also after a failure: the dependencies that did build are worth keeping.
+      # Also after a failed build: the dependencies that did build are worth
+      # keeping. Not after the license gate: the cache is public.
       - uses: unpins/action-build/cache/push@main
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.notice.outcome != 'failure' }}
         continue-on-error: true
         with:
           sources: ${{ inputs.push_sources }}
